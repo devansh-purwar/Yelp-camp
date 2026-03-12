@@ -1,9 +1,13 @@
+const mapEl = document.getElementById('map');
+const mapToken = mapEl.dataset.token;
+const campground = JSON.parse(mapEl.dataset.campground);
+
 mapboxgl.accessToken = mapToken;
 const map = new mapboxgl.Map({
     container: 'map',
-    style: 'mapbox://styles/mapbox/light-v10', // stylesheet location
-    center: campground.geometry.coordinates, // starting position [lng, lat]
-    zoom: 10 // starting zoom
+    style: 'mapbox://styles/mapbox/light-v10',
+    center: campground.geometry.coordinates,
+    zoom: 10
 });
 
 map.addControl(new mapboxgl.NavigationControl());

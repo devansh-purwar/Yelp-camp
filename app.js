@@ -15,15 +15,20 @@ const LocalStrategy = require('passport-local');
 const User = require('./models/user');
 const helmet = require('helmet');
 const mongoSanitize = require('express-mongo-sanitize');
+const MongoStore = require('connect-mongo');
+const rateLimit = require('express-rate-limit');
+const cors = require('cors');
 const userRoutes = require('./routes/users');
 const campgroundRoutes = require('./routes/campgrounds');
 const reviewRoutes = require('./routes/reviews');
-
-const MongoDBStore = require("connect-mongo")(session);
+const apiCampgroundRoutes = require('./routes/api/campgrounds');
+const apiReviewRoutes = require('./routes/api/reviews');
+const apiAuthRoutes = require('./routes/api/auth');
+const { sendError } = require('./utils/apiResponse');
 
 const dbUrl = process.env.DB_URL || 'mongodb://127.0.0.1:27017/yelp-camp';
 
-mongoose.connect(dbUrl, { useNewUrlParser: true, useUnifiedTopology: true })
+mongoose.connect(dbUrl)
     .then(() => {
         console.log("MONGO CONNECTION OPEN!!!")
     })
@@ -38,17 +43,33 @@ app.engine('ejs', ejsMate)
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'))
 
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(methodOverride('_method'));
+
+const allowedOrigins = process.env.CORS_ORIGINS
+    ? process.env.CORS_ORIGINS.split(',')
+    : ['http://localhost:3000', 'http://localhost:5173'];
+app.use('/api', cors({
+    origin: allowedOrigins,
+    credentials: true,
+}));
 app.use(express.static(path.join(__dirname, 'public')))
 app.use(mongoSanitize({
     replaceWith: '_'
 }))
-const secret = process.env.SECRET || 'thisshouldbeabettersecret!';
+const secret = process.env.SECRET;
+if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+        throw new Error('SECRET environment variable is required in production');
+    }
+    console.warn('WARNING: No SECRET env var set. Using insecure default for development only.');
+}
+const sessionSecret = secret || 'dev-only-insecure-secret';
 
-const store = new MongoDBStore({
-    url: dbUrl,
-    secret,
+const store = MongoStore.create({
+    mongoUrl: dbUrl,
+    crypto: { secret: sessionSecret },
     touchAfter: 24 * 60 * 60
 });
 
@@ -59,12 +80,12 @@ store.on("error", function (e) {
 const sessionConfig = {
     store,
     name: 'session',
-    secret,
+    secret: sessionSecret,
     resave: false,
-    saveUninitialized: true,
+    saveUninitialized: false,
     cookie: {
         httpOnly: true,
-        // secure: true,
+        secure: process.env.NODE_ENV === 'production',
         expires: Date.now() + 1000 * 60 * 60 * 24 * 7,
         maxAge: 1000 * 60 * 60 * 24 * 7
     }
@@ -103,7 +124,7 @@ app.use(
         directives: {
             defaultSrc: [],
             connectSrc: ["'self'", ...connectSrcUrls],
-            scriptSrc: ["'unsafe-inline'", "'self'", ...scriptSrcUrls],
+            scriptSrc: ["'self'", ...scriptSrcUrls],
             styleSrc: ["'self'", "'unsafe-inline'", ...styleSrcUrls],
             workerSrc: ["'self'", "blob:"],
             objectSrc: [],
@@ -135,21 +156,39 @@ app.use((req, res, next) => {
 })
 
 
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    message: 'Too many attempts, please try again after 15 minutes',
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+
+app.use('/login', authLimiter);
+app.use('/register', authLimiter);
+
 app.use('/', userRoutes);
 app.use('/campgrounds', campgroundRoutes)
 app.use('/campgrounds/:id/reviews', reviewRoutes)
 
+app.use('/api/v1/auth', apiAuthRoutes);
+app.use('/api/v1/campgrounds', apiCampgroundRoutes);
+app.use('/api/v1/campgrounds/:id/reviews', apiReviewRoutes);
 
 app.get('/', (req, res) => {
     res.render('home')
 });
 
+app.use('/api', (err, req, res, _next) => {
+    const statusCode = err.statusCode || 500;
+    sendError(res, err.message || 'Internal Server Error', statusCode);
+});
 
 app.all('*', (req, res, next) => {
     next(new ExpressError('Page Not Found', 404))
 })
 
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
     const { statusCode = 500 } = err;
     if (!err.message) err.message = 'Oh No, Something Went Wrong!'
     res.status(statusCode).render('error', { err })
@@ -159,6 +198,3 @@ const port = process.env.PORT || 3000;
 app.listen(port, () => {
     console.log(`Serving on port ${port}`)
 })
-
-
-// upading to heroku 22 stack

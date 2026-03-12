@@ -40,3 +40,9 @@ module.exports.reviewSchema = Joi.object({
     }).required()
 })
 
+module.exports.userSchema = Joi.object({
+    username: Joi.string().alphanum().min(3).max(30).required().escapeHTML(),
+    email: Joi.string().email().required(),
+    password: Joi.string().min(8).max(128).required()
+})
+

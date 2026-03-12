@@ -1,3 +1,7 @@
+const clusterMapEl = document.getElementById('cluster-map');
+const mapToken = clusterMapEl.dataset.token;
+const campgrounds = { features: JSON.parse(clusterMapEl.dataset.campgrounds) };
+
 mapboxgl.accessToken = mapToken;
 const map = new mapboxgl.Map({
     container: 'cluster-map',
